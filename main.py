@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 
 from organizer import cadastro
 from organizer.acoes import (
+    ResultadoImportacao,
     buscar_conta,
     buscar_recorrentes,
     criar_conciliador,
@@ -74,12 +75,12 @@ def arquivos_da_entrada() -> list[Path]:
     return arquivos
 
 
-def importar_entrada(storage: Storage) -> list[str]:
+def importar_entrada(storage: Storage, falhas: set | None = None) -> list[ResultadoImportacao]:
     with trava_da_entrada() as consegui:
         if not consegui:
             logger.info("Outro processo está importando; pulando")
             return []
-        return importar_arquivos(storage, arquivos_da_entrada(), destino=env_path("PATH_EXTRATOS"))
+        return importar_arquivos(storage, arquivos_da_entrada(), destino=env_path("PATH_EXTRATOS"), falhas=falhas)
 
 
 def carregar() -> tuple[list[Conta], Storage]:
@@ -92,14 +93,14 @@ def comando_importar(storage: Storage, arquivos: list[Path]):
     # Arquivos passados na linha de comando ficam onde estão;
     # os da pasta de entrada são arquivados depois de importados.
     if arquivos:
-        mensagens = importar_arquivos(storage, arquivos, destino=None)
+        resultados = importar_arquivos(storage, arquivos, destino=None)
     else:
-        mensagens = importar_entrada(storage)
+        resultados = importar_entrada(storage)
 
-    if not mensagens:
+    if not resultados:
         print("Nenhum extrato novo para importar.")
-    for msg in mensagens:
-        print(msg)
+    for resultado in resultados:
+        print(resultado.mensagem)
 
 
 def comando_status(storage: Storage, contas: list[Conta], mes: str | None):
@@ -174,13 +175,19 @@ def comando_bot():
     logger.info(f"Bot iniciado para {len(chat_ids)} chat(s), alerta às {hora_alerta}h")
     print("Bot rodando. Ctrl+C para parar.")
 
+    # arquivos da entrada que não deu para ler: avisa uma vez só, não a cada volta
+    falhas: set = set()
+
     while True:
         try:
             # relê o cadastro a cada volta: editar o contas.yaml não exige reiniciar
             bot.contas = carregar_contas(env_path("CONTAS_PATH", "contas.yaml"))
 
-            for msg in importar_entrada(storage):
-                bot.avisar_todos(f"📥 <b>Extrato importado</b>\n\n{msg}")
+            for resultado in importar_entrada(storage, falhas):
+                if resultado.ok:
+                    bot.avisar_todos(f"📥 <b>Extrato importado</b>\n\n{resultado.mensagem}")
+                else:
+                    bot.avisar_todos(f"⚠️ <b>Extrato não importado</b>\n\n{resultado.mensagem}")
 
             bot.enviar_alerta_se_preciso(datetime.now(), hora_alerta)
             bot.processar_atualizacoes(espera=50)

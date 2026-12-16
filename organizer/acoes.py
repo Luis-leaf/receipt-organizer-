@@ -1,6 +1,7 @@
 """Ações usadas tanto pela linha de comando quanto pelo bot do Telegram."""
 
 import shutil
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
@@ -56,19 +57,46 @@ def arquivar(arquivo: Path, extrato: Extrato, destino_base: Path) -> Path:
     return destino
 
 
-def importar_arquivos(storage: Storage, arquivos: list[Path], destino: Path | None) -> list[str]:
+@dataclass(frozen=True)
+class ResultadoImportacao:
+    mensagem: str
+    ok: bool
+
+
+def assinatura(arquivo: Path) -> tuple[str, int, int]:
+    """Identifica o arquivo pelo nome, tamanho e data de modificação: se for trocado, muda."""
+    info = arquivo.stat()
+    return arquivo.name, info.st_size, info.st_mtime_ns
+
+
+def importar_arquivos(
+    storage: Storage,
+    arquivos: list[Path],
+    destino: Path | None,
+    falhas: set[tuple[str, int, int]] | None = None,
+) -> list[ResultadoImportacao]:
     """Importa os extratos e, se `destino` for dado, arquiva cada um lá.
 
-    Retorna uma mensagem por arquivo, para mostrar no terminal ou no Telegram.
+    Retorna um resultado por arquivo, para mostrar no terminal ou no Telegram.
+
+    `falhas` guarda os arquivos que já falharam: eles não são lidos de novo (nem
+    geram outro aviso) enquanto não forem trocados. Sem isso, um arquivo que não
+    dá para ler fica na entrada e gera um aviso a cada volta do bot.
     """
-    mensagens = []
+    resultados = []
 
     for arquivo in arquivos:
+        chave = assinatura(arquivo) if falhas is not None else None
+        if falhas is not None and chave in falhas:
+            continue
+
         try:
             extrato = ler_extrato(arquivo)
         except Exception:
             logger.exception(f"Falha ao ler {arquivo.name} (arquivo mantido onde está)")
-            mensagens.append(f"{arquivo.name}: não consegui ler esse arquivo (veja o log)")
+            resultados.append(ResultadoImportacao(f"{arquivo.name}: não consegui ler esse arquivo (veja o log)", False))
+            if falhas is not None:
+                falhas.add(chave)
             continue
 
         novas = storage.salvar_extrato(extrato, arquivo.name)
@@ -78,12 +106,12 @@ def importar_arquivos(storage: Storage, arquivos: list[Path], destino: Path | No
             f"{len(extrato.transacoes)} lançamentos ({novas} novos) · {arquivo.name}"
         )
         logger.info(msg)
-        mensagens.append(msg)
+        resultados.append(ResultadoImportacao(msg, True))
 
         if destino:
             arquivar(arquivo, extrato, destino)
 
-    return mensagens
+    return resultados
 
 
 def marcar_paga(storage: Storage, contas: list[Conta], conta: Conta, mes: str | None, hoje: date) -> Competencia:
