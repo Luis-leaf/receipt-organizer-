@@ -4,6 +4,7 @@ from decimal import Decimal
 from organizer.importers.itau_pdf import eh_itau, parse_itau
 from organizer.importers.mercadopago_pdf import eh_mercadopago, parse_mercadopago
 from organizer.importers.ofx import ler_texto, parse_ofx
+from organizer.storage import Storage
 
 OFX_NUBANK = """OFXHEADER:100
 DATA:OFXSGML
@@ -58,6 +59,33 @@ data lançamentos valor (R$) saldo (R$)
 06/10/2026 FATURA PAGA Itau Uniclas -1.438,27
 04/09/2026 PIX TRANSF FULANO04/09 -100,00
 04/09/2026 PIX TRANSF FULANO04/09 -100,00
+Consultas, informações e serviços transacionais, acesse itau.com.br""".splitlines()
+
+ITAU_NOVO = """FULANA DE TAL
+CPF: 000.000.000-00 agência: 1234 conta: 12345-6
+Saldo em conta
+R$ 0,41
+Extrato conta corrente
+Período de visualização: 16/10/2026 até 15/12/2026 Emitido em: 15/12/2026 20:43:36
+Lançamentos
+Data Lançamentos Descrição Valor (R$) Saldo (R$)
+04/12/2026 0,41
+04/12/2026 PIX ENVIADO FULANO DE TAL DA -4.943,00
+SILVA
+04/12/2026 SALÁRIO EMPRESA EXEMPLO 4.943,40
+LTDA
+01/12/2026 0,01
+01/12/2026 PAGAMENTO DE FATURA FATURA PAGA ITAU -1.539,87
+UNICLAS
+06/11/2026 0,00
+Data Lançamentos Descrição Valor (R$) Saldo (R$)
+06/11/2026 PIX ENVIADO CICLANO -250,00
+22/10/2026 PIX ENVIADO CICLANO -12,00
+15/10/2026 46,33
+Posição consolidada
+Descrição Valor
+saldo disponível sem investimentos automáticos R$ 0,41
+Aviso
 Consultas, informações e serviços transacionais, acesse itau.com.br""".splitlines()
 
 MERCADO_PAGO = """EXTRATO DE CONTA
@@ -127,6 +155,47 @@ def test_itau():
 def test_itau_lancamentos_identicos_nao_colidem():
     extrato = parse_itau(ITAU)
     assert len({t.chave for t in extrato.transacoes}) == len(extrato.transacoes)
+
+
+def test_itau_layout_novo():
+    assert eh_itau(ITAU_NOVO)
+    extrato = parse_itau(ITAU_NOVO)
+
+    # mesma conta do layout antigo, que mostra o zero à esquerda
+    assert extrato.conta == "1234/012345-6"
+    assert (extrato.inicio, extrato.fim) == (date(2026, 10, 16), date(2026, 12, 15))
+    # linhas só com data e saldo não são lançamentos; descrições quebradas são juntadas
+    assert [t.descricao for t in extrato.transacoes] == [
+        "PIX ENVIADO FULANO DE TAL DA SILVA",
+        "SALÁRIO EMPRESA EXEMPLO LTDA",
+        "PAGAMENTO DE FATURA FATURA PAGA ITAU UNICLAS",
+        "PIX ENVIADO CICLANO",
+        "PIX ENVIADO CICLANO",
+    ]
+    assert [t.valor for t in extrato.transacoes] == [
+        Decimal("-4943.00"),
+        Decimal("4943.40"),
+        Decimal("-1539.87"),
+        Decimal("-250.00"),
+        Decimal("-12.00"),
+    ]
+
+
+def test_itau_extrato_novo_substitui_periodo_sobreposto(tmp_path):
+    storage = Storage(tmp_path / "db.sqlite")
+    assert storage.salvar_extrato(parse_itau(ITAU), "antigo.pdf") == 5
+    novo = parse_itau(ITAU_NOVO)
+    assert storage.salvar_extrato(novo, "novo.pdf") == 5
+
+    # o lançamento de 30/10 do extrato antigo, dentro do período do novo, foi trocado;
+    # os de antes de 16/10 continuam
+    datas = sorted(t.data for t in storage.transacoes())
+    assert datas[:4] == [date(2026, 9, 4), date(2026, 9, 4), date(2026, 10, 6), date(2026, 10, 6)]
+    assert len(datas) == 4 + 5
+
+    # reimportar o mesmo extrato não duplica nem conta como novo
+    assert storage.salvar_extrato(novo, "novo.pdf") == 0
+    assert len(storage.transacoes()) == 9
 
 
 def test_mercadopago_descricao_quebrada():

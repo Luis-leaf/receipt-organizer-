@@ -62,6 +62,9 @@ class Extrato:
     fim: date
     transacoes: list[Transacao] = field(default_factory=list)
     tipo: str = TIPO_CONTA
+    # True quando o extrato é a versão completa do período e deve substituir os
+    # lançamentos já gravados nele (bancos sem id de operação estável, como o Itaú).
+    substitui_periodo: bool = False
 
     @property
     def rotulo(self) -> str:

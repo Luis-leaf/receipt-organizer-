@@ -45,7 +45,7 @@ extratos do banco (o que foi pago) ─────┘                    ⏳ ven
 | Banco | Formato do extrato |
 |---|---|
 | Nubank | OFX |
-| Itaú | PDF ("extrato conta / lançamentos") |
+| Itaú | PDF ("extrato conta / lançamentos" ou o layout novo "extrato conta corrente", de dez/2026). O extrato mais recente substitui os lançamentos já importados no mesmo período, já que o PDF não tem id de operação |
 | Mercado Pago | PDF ("extrato de conta") |
 | Cartão Nubank | OFX da fatura (só para as [compras recorrentes](#4-compras-recorrentes-no-cartão)) |
 

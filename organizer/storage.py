@@ -59,9 +59,25 @@ class Storage:
                     self.conn.execute(f"ALTER TABLE {tabela} ADD COLUMN tipo TEXT NOT NULL DEFAULT 'conta'")
 
     def salvar_extrato(self, extrato: Extrato, arquivo: str) -> int:
-        """Grava as transações ignorando as já importadas. Retorna quantas eram novas."""
-        antes = self.conn.total_changes
+        """Grava as transações ignorando as já importadas. Retorna quantas eram novas.
+
+        Com `extrato.substitui_periodo`, os lançamentos já gravados daquele banco/conta
+        dentro do período do extrato são trocados pelos dele.
+        """
         with self.conn:
+            ja_gravadas: set[str] = set()
+            if extrato.substitui_periodo:
+                periodo = (
+                    extrato.banco,
+                    extrato.conta,
+                    extrato.tipo,
+                    extrato.inicio.isoformat(),
+                    extrato.fim.isoformat(),
+                )
+                filtro = "banco = ? AND conta = ? AND tipo = ? AND data BETWEEN ? AND ?"
+                ja_gravadas = {c for (c,) in self.conn.execute(f"SELECT chave FROM transacoes WHERE {filtro}", periodo)}
+                self.conn.execute(f"DELETE FROM transacoes WHERE {filtro}", periodo)
+            antes = self.conn.total_changes
             self.conn.executemany(
                 "INSERT OR IGNORE INTO transacoes (chave, banco, conta, data, valor, descricao, id_externo, tipo)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -79,7 +95,8 @@ class Storage:
                     for t in extrato.transacoes
                 ],
             )
-            novas = self.conn.total_changes - antes
+            # Lançamentos regravados ao substituir o período não contam como novos.
+            novas = self.conn.total_changes - antes - len(ja_gravadas & {t.chave for t in extrato.transacoes})
             self.conn.execute(
                 "INSERT INTO importacoes (banco, conta, inicio, fim, arquivo, importado_em, tipo)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?)",
